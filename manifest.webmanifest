@@ -1,0 +1,9 @@
+{
+  "name": "MAHBY QURAN",
+  "short_name": "MAHBY QURAN",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0c3b2e",
+  "theme_color": "#0c3b2e",
+  "description": "Read the Quran, listen to recitations and organise Islamic learning resources."
+}

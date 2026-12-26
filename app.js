@@ -244,8 +244,21 @@ if(namesGrid){
 }
 
 
-// Online account UI is handled by firebase-auth.js (Firebase Authentication + Firestore).
-// Local-only password storage has been removed; never store account passwords in browser storage.
+// Local-only account profiles. These do not create online accounts or sync between devices.
+let authMode="signup";
+const accountSignedOut=document.querySelector("#accountSignedOut"), accountSignedIn=document.querySelector("#accountSignedIn"), authForm=document.querySelector("#authForm"), authStatus=document.querySelector("#authStatus"), authSubmit=document.querySelector("#authSubmit");
+const LOCAL_USERS_KEY="mahby-local-users-v1", LOCAL_SESSION_KEY="mahby-local-session-v1";
+function readLocalUsers(){try{return JSON.parse(localStorage.getItem(LOCAL_USERS_KEY)||"{}");}catch(_){return {};}}
+function writeLocalUsers(users){localStorage.setItem(LOCAL_USERS_KEY,JSON.stringify(users));}
+function bytesToHex(bytes){return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,"0")).join("");}
+async function hashLocalPassword(password,saltHex){if(!crypto?.subtle)throw new Error("Secure password storage needs a modern browser. Open this app through VS Code Live Server.");const salt=saltHex?Uint8Array.from(saltHex.match(/.{2}/g),x=>parseInt(x,16)):crypto.getRandomValues(new Uint8Array(16));const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(password),"PBKDF2",false,["deriveBits"]);const bits=await crypto.subtle.deriveBits({name:"PBKDF2",salt,iterations:180000,hash:"SHA-256"},key,256);return {salt:bytesToHex(salt),hash:bytesToHex(bits)};}
+function setAuthMode(mode){authMode=mode;document.querySelectorAll("[data-auth-tab]").forEach(b=>b.classList.toggle("active",b.dataset.authTab===mode));document.querySelector("#authNameWrap").hidden=mode!=="signup";document.querySelector("#authPassword").autocomplete=mode==="signup"?"new-password":"current-password";authSubmit.textContent=mode==="signup"?"Create account":"Log in";authStatus.textContent=mode==="signup"?"Create a local profile for this browser.":"Enter the email and password used on this device.";}
+function showAccount(user){accountSignedOut.hidden=!!user;accountSignedIn.hidden=!user;if(user){document.querySelector("#accountUserEmail").textContent=user.name?`${user.name} (${user.email})`:user.email;document.querySelector("#accountSyncStatus").textContent="Your local profile is active on this device only.";}}
+function currentLocalUser(){const email=localStorage.getItem(LOCAL_SESSION_KEY);return email?readLocalUsers()[email]||null:null;}
+authForm?.addEventListener("submit",async e=>{e.preventDefault();const email=document.querySelector("#authEmail").value.trim().toLowerCase(),password=document.querySelector("#authPassword").value;authSubmit.disabled=true;authStatus.textContent=authMode==="signup"?"Creating your local profile…":"Checking your local profile…";try{const users=readLocalUsers();if(authMode==="signup"){const name=document.querySelector("#authName").value.trim();if(!name)throw new Error("Please enter your name.");if(users[email])throw new Error("An account with this email already exists in this browser. Choose Log in.");if(password.length<8)throw new Error("Use a password with at least 8 characters.");const credentials=await hashLocalPassword(password);users[email]={email,name,salt:credentials.salt,passwordHash:credentials.hash,createdAt:new Date().toISOString()};writeLocalUsers(users);localStorage.setItem(LOCAL_SESSION_KEY,email);showAccount(users[email]);authStatus.textContent="Local profile created successfully.";}else{const user=users[email];if(!user)throw new Error("No local account was found for this email on this browser.");const credentials=await hashLocalPassword(password,user.salt);if(credentials.hash!==user.passwordHash)throw new Error("Incorrect password.");localStorage.setItem(LOCAL_SESSION_KEY,email);showAccount(user);authStatus.textContent="You are logged in.";}}catch(err){authStatus.textContent=err.message||"Could not complete this request.";}finally{authSubmit.disabled=false;}});
+document.querySelectorAll("[data-auth-tab]").forEach(b=>b.addEventListener("click",()=>setAuthMode(b.dataset.authTab)));
+document.querySelector("#logoutBtn")?.addEventListener("click",()=>{localStorage.removeItem(LOCAL_SESSION_KEY);showAccount(null);authStatus.textContent="You have logged out.";});
+showAccount(currentLocalUser());
 
 
 // Daily prayer timetable from AlAdhan. Location is editable by the user.

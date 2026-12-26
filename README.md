@@ -1,31 +1,47 @@
-# MAHBY QURAN — Firebase online accounts
+# MAHBY QURAN
 
-This version replaces the browser-only password/profile system with Firebase Authentication (email/password) and a Firestore user profile document. Existing Quran reader, reciters, prayer timetable, offline downloads, library and other sections are retained.
+A browser-based Quran companion with offline reading/recitation and an online Firebase account backend.
 
-## Important: one-time Firebase setup is still required
-The app cannot create real online accounts until it is connected to a Firebase project that you control. Do these steps with a parent/guardian if needed:
+## Online backend
 
-1. Open https://console.firebase.google.com/ and create a Firebase project named `mahby-quran` (or another name you choose).
-2. In Project settings, add a **Web app** and copy its Firebase configuration.
-3. Open `firebase-config.js` in VS Code and replace every `PASTE_...` value with the matching value from Firebase. These web config values identify the project; never put service-account private keys or other server secrets in this file.
-4. In Firebase Console → Authentication → Sign-in method, enable **Email/Password**.
-5. In Firestore Database, create a database. Open Rules and publish the contents of `firestore.rules`.
-6. Run the site through VS Code Live Server while connected to the internet. Firebase modules load from Google's CDN, so internet is required for online sign-up/login.
+- Firebase Authentication: email/password registration, login and logout.
+- Cloud Firestore: private user profile, bookmarks and last-read Surah.
+- Firebase Storage: uploaded Quran PDFs, audio and images (up to 30 MB each).
+- Cloud library: uploaded file links appear for the signed-in user on other devices.
+- Firestore and Storage rules restrict each account to its own `users/{uid}` data.
 
-## What is implemented
-- Firebase email/password registration and login.
-- Firebase sign-out and signed-in state display.
-- A private Firestore `users/{uid}` profile document on registration.
-- Per-user Firestore rules: a signed-in user can read/write only their own user document and subcollection data.
-- The old local password hashing/account code is removed.
+## Firebase setup (one-time)
 
-## Not yet implemented
-Bookmarks, reading progress, settings, and personal library uploads are still stored locally by the existing app. They are **not yet synced to Firestore**. Admin roles/content management, email verification, password reset UI, and storage upload migration also remain to be added. This ZIP is a Firebase-connected starter, not a fully deployed online service.
+This project is configured for the existing Firebase project `mahby-quran`.
 
-## Run on Mac
+1. Open Firebase Console and select **mahby-quran**.
+2. In **Authentication → Sign-in method**, enable **Email/Password**.
+3. In **Firestore Database**, create the database (production mode is recommended).
+4. In **Storage**, finish setting up the project's default bucket.
+5. Open **Firestore Database → Rules**, replace the rules with the contents of `firestore.rules`, and publish.
+6. Open **Storage → Rules**, replace the rules with the contents of `storage.rules`, and publish.
+7. Run the app through VS Code Live Server or deploy it on HTTPS. Do not open it as a `file://` page.
+
+Firebase Storage may require the project to be on the Blaze billing plan. Check Firebase's current pricing and set budget alerts before enabling billing. Authentication and Firestore usage may also be subject to Firebase quotas.
+
+## Run on a Mac
+
 1. Extract the ZIP.
-2. Open the folder in VS Code.
-3. Open `index.html` with Live Server.
-4. Finish the Firebase setup above before testing account creation.
+2. Open the extracted folder in Visual Studio Code.
+3. Install the **Live Server** extension if needed.
+4. Right-click `index.html` and choose **Open with Live Server**.
+5. Connect to the internet and create an account from the Account section.
 
-Never share your Firebase console password, email password, OTP, or private service-account key.
+## Offline features
+
+- Quran text is downloaded from AlQuran Cloud and cached in IndexedDB for offline reading.
+- Recitations are streamed from MP3Quran; selected Surahs can be saved locally for offline playback.
+- Local audio downloads, settings and the app shell remain stored in the browser on this device.
+- Cloud account features require internet; offline reading and already-downloaded audio remain available without it.
+
+## Important
+
+- Never put Firebase Admin SDK credentials or service-account private keys in this frontend project.
+- Firebase web configuration is public app configuration; access is protected by the published Security Rules.
+- Email verification and password-reset UI are not included yet. Enable email verification in a future release if you need verified accounts.
+- Cloud uploads are copied to Firebase Storage while the browser's local library still keeps its own copy.

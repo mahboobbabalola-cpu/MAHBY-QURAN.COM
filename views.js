@@ -1,7 +1,7 @@
 (() => {
   const parts = [...document.querySelectorAll('[data-screen]')];
   const tabs = [...document.querySelectorAll('.tabbar a')];
-  const extra = ['hadith', 'ruqyah', 'reciters', 'library', 'donate', 'names', 'account', 'settings', 'about'];
+  const extra = ['adhkar', 'hifz', 'planner', 'calendar', 'hadith', 'ruqyah', 'reciters', 'library', 'donate', 'names', 'account', 'settings', 'about'];
   function show() {
     const target = document.getElementById(location.hash.slice(1));
     const name = target?.dataset.screen || 'home';
@@ -402,25 +402,6 @@ const AD_LINK = '';
   }).observe(text, { childList: true });
 })();
 
-// Normal audio players: real recordings only, no computer voice
-(() => {
-  const base = 'https://cdn.islamic.network/quran/';
-  const surah = n => `${base}audio-surah/128/ar.alafasy/${n}.mp3`;
-  const quran = [surah(1), base + 'audio/128/ar.alafasy/262.mp3', surah(112), surah(113), surah(114)];
-  const add = (card, src, missing) => {
-    const audio = Object.assign(document.createElement('audio'), { controls: true, preload: 'none', src });
-    audio.style.width = '100%';
-    const note = document.createElement('small');
-    audio.addEventListener('error', () => { note.textContent = missing; });
-    audio.addEventListener('play', () => document.querySelectorAll('audio').forEach(a => { if (a !== audio) a.pause(); }));
-    card.append(audio, note);
-  };
-  document.querySelectorAll('#ruqyah .text-card').forEach((card, i) =>
-    add(card, quran[i] || `public/audio/dua-${i - quran.length + 1}.mp3`, i < quran.length ? 'Connect to the internet to listen.' : 'No recording added yet.'));
-  document.querySelectorAll('#hadith .text-card').forEach((card, i) =>
-    add(card, `public/audio/hadith-${i + 1}.mp3`, 'No recording added yet.'));
-})();
-
 // 99 Names: one recording instead of the computer voice
 (() => {
   const audio = Object.assign(document.createElement('audio'), { controls: true, preload: 'metadata', src: 'public/audio/99-names.mp3' });
@@ -428,4 +409,292 @@ const AD_LINK = '';
   const note = document.createElement('p');
   audio.addEventListener('error', () => { note.textContent = 'The recording has not been added yet.'; });
   document.querySelector('.names-toolbar').after(audio, note);
+})();
+
+// Read chapter by chapter: chapter list, then one chapter with Previous and Next
+(() => {
+  const select = document.getElementById('readerSurah');
+  const list = document.getElementById('ayahList');
+  const panel = document.querySelector('#read .reader-panel');
+  const make = (tag, props) => Object.assign(document.createElement(tag), props);
+  const chapters = make('div', { className: 'chapters' });
+  const back = make('button', { type: 'button', textContent: '‹ All chapters', className: 'chapter-btn' });
+  const title = make('h3', { className: 'chapter-title' });
+  const nav = make('div', { className: 'chapter-nav' });
+  const previous = make('button', { type: 'button', textContent: '‹ Previous', className: 'chapter-btn' });
+  const next = make('button', { type: 'button', textContent: 'Next ›', className: 'chapter-btn' });
+  nav.append(previous, next);
+  panel.before(chapters, back);
+  list.before(title);
+  list.after(nav);
+  const view = reading => {
+    chapters.hidden = reading;
+    panel.hidden = back.hidden = !reading;
+  };
+  const sync = () => {
+    title.textContent = select.options[select.selectedIndex]?.textContent || '';
+    previous.disabled = select.selectedIndex <= 0;
+    next.disabled = select.selectedIndex >= select.options.length - 1;
+  };
+  const open = index => {
+    select.selectedIndex = index;
+    document.getElementById('ayahSearch').value = '';
+    select.dispatchEvent(new Event('change'));
+    view(true);
+    list.scrollTop = 0;
+  };
+  const build = () => {
+    chapters.replaceChildren(...[...select.options].map((o, i) => {
+      const button = make('button', { type: 'button', textContent: o.textContent });
+      button.addEventListener('click', () => open(i));
+      return button;
+    }));
+    sync();
+  };
+  back.addEventListener('click', () => view(false));
+  previous.addEventListener('click', () => open(select.selectedIndex - 1));
+  next.addEventListener('click', () => open(select.selectedIndex + 1));
+  select.addEventListener('change', () => { sync(); view(true); });
+  new MutationObserver(build).observe(select, { childList: true });
+  build();
+  view(false);
+})();
+
+// Full-screen reading mode
+(() => {
+  const list = document.getElementById('ayahList');
+  const title = document.querySelector('.chapter-title');
+  const button = Object.assign(document.createElement('button'), { type: 'button', className: 'chapter-btn reading-toggle', textContent: 'Reading mode' });
+  title.before(button);
+  const set = on => {
+    document.body.classList.toggle('reading', on);
+    button.textContent = on ? '✕ Exit reading mode' : 'Reading mode';
+    window.scrollTo(0, 0);
+  };
+  button.addEventListener('click', () => set(!document.body.classList.contains('reading')));
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') set(false); });
+  window.addEventListener('hashchange', () => set(false));
+  document.querySelector('.chapter-nav').addEventListener('click', () => { list.scrollTop = 0; window.scrollTo(0, 0); });
+})();
+
+// Mushaf pages (standard 604-page division), saved on the device after one download
+(() => {
+  const $ = id => document.getElementById(id);
+  const spread = $('mushafSpread'), input = $('mushafPage'), status = $('mushafStatus');
+  const wide = matchMedia('(min-width: 900px)');
+  const digits = n => String(n).replace(/\d/g, d => '٠١٢٣٤٥٦٧٨٩'[d]);
+  let pages = null, loading = false, page = 1;
+  try { page = Number(localStorage.getItem('mahby-mushaf-page')) || 1; } catch {}
+  const db = () => new Promise((ok, no) => {
+    const r = indexedDB.open('mahby-mushaf', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('text');
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => no(r.error);
+  });
+  const store = async value => {
+    const t = (await db()).transaction('text', value ? 'readwrite' : 'readonly').objectStore('text');
+    const r = value ? t.put(value, 'pages') : t.get('pages');
+    return new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+  };
+  async function load() {
+    try { pages = await store(); } catch {}
+    if (pages) return;
+    status.textContent = 'Downloading the Mushaf once…';
+    const response = await fetch('https://api.alquran.cloud/v1/quran/quran-uthmani');
+    if (!response.ok) throw new Error();
+    const all = {};
+    for (const surah of (await response.json()).data.surahs)
+      for (const a of surah.ayahs) (all[a.page] ||= []).push({ s: surah.number, name: surah.name, n: a.numberInSurah, t: a.text });
+    pages = all;
+    try { await store(all); } catch {}
+  }
+  const red = word => {
+    const plain = word.replace(/[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/g, '').replace(/ٱ/g, 'ا');
+    return /^[وفبت]?(الله|لله|اللهم)$/.test(plain) || /^[وفبل]?رب(ك|كم|كما|هم|هما|ه|ها|نا|ي)?$/.test(plain);
+  };
+  const leaf = number => {
+    const article = document.createElement('article');
+    article.className = 'leaf';
+    const body = document.createElement('div');
+    body.className = 'leaf-text';
+    for (const a of pages[number] || []) {
+      if (a.n === 1) body.append(Object.assign(document.createElement('h4'), { textContent: a.name }));
+      for (const word of a.t.trim().split(/\s+/)) {
+        body.append(red(word) ? Object.assign(document.createElement('em'), { textContent: word }) : word, ' ');
+      }
+      body.append(Object.assign(document.createElement('span'), { className: 'rosette', textContent: digits(a.n) }), ' ');
+    }
+    article.append(body, Object.assign(document.createElement('footer'), { textContent: digits(number) }));
+    return article;
+  };
+  const step = () => wide.matches ? 2 : 1;
+  async function draw() {
+    if (location.hash !== '#mushaf') return;
+    if (!pages) {
+      if (loading) return;
+      loading = true;
+      try { await load(); status.textContent = ''; }
+      catch { status.textContent = 'Connect to the internet and open this page again.'; return; }
+      finally { loading = false; }
+    }
+    page = Math.min(604, Math.max(1, page));
+    const first = wide.matches ? page - ((page - 1) % 2) : page;
+    spread.replaceChildren(...(wide.matches ? [leaf(first), leaf(first + 1)] : [leaf(first)]));
+    input.value = page;
+    try { localStorage.setItem('mahby-mushaf-page', page); } catch {}
+  }
+  const turn = n => { page += n * step(); draw(); window.scrollTo(0, 0); };
+  $('mushafNext').addEventListener('click', () => turn(1));
+  $('mushafBack').addEventListener('click', () => turn(-1));
+  input.addEventListener('change', () => { page = Number(input.value) || 1; draw(); });
+  document.addEventListener('keydown', e => {
+    if (location.hash !== '#mushaf' || e.target === input) return;
+    if (e.key === 'ArrowLeft') turn(1);
+    if (e.key === 'ArrowRight') turn(-1);
+  });
+  wide.addEventListener('change', draw);
+  window.addEventListener('hashchange', draw);
+  draw();
+})();
+
+// English meanings (Saheeh International, from AlQuran Cloud), saved after one download
+(() => {
+  let meanings = null;
+  const db = () => new Promise((ok, no) => {
+    const r = indexedDB.open('mahby-mushaf', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('text');
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => no(r.error);
+  });
+  const store = async value => {
+    const t = (await db()).transaction('text', value ? 'readwrite' : 'readonly').objectStore('text');
+    const r = value ? t.put(value, 'meaning') : t.get('meaning');
+    return new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+  };
+  async function load() {
+    try { meanings ||= await store(); } catch {}
+    if (meanings) return;
+    const response = await fetch('https://api.alquran.cloud/v1/quran/en.sahih');
+    if (!response.ok) throw new Error();
+    meanings = {};
+    for (const surah of (await response.json()).data.surahs)
+      meanings[surah.number] = surah.ayahs.map(a => ({ n: a.numberInSurah, t: a.text, page: a.page }));
+    try { await store(meanings); } catch {}
+  }
+  const select = document.getElementById('readerSurah');
+  const pageInput = document.getElementById('mushafPage');
+  const spread = document.getElementById('mushafSpread');
+  function add(after, verses, watch) {
+    const button = Object.assign(document.createElement('button'), { type: 'button', className: 'chapter-btn meaning-btn', textContent: 'Show meaning' });
+    const box = Object.assign(document.createElement('div'), { className: 'meanings', hidden: true });
+    after.after(button, box);
+    let open = false;
+    const draw = async () => {
+      box.hidden = !open;
+      button.textContent = open ? 'Hide meaning' : 'Show meaning';
+      if (!open) return;
+      if (!meanings) box.textContent = 'Loading meanings…';
+      try { await load(); } catch { box.textContent = 'Connect to the internet once to download the meanings.'; return; }
+      box.replaceChildren(...verses().map(v => {
+        const line = document.createElement('p');
+        line.textContent = `${v.s}:${v.n}  ${v.t}`;
+        return line;
+      }));
+    };
+    button.addEventListener('click', () => { open = !open; draw(); });
+    watch(draw);
+  }
+  add(document.getElementById('ayahList'),
+    () => { const s = select.selectedIndex + 1; return (meanings[s] || []).map(v => ({ ...v, s })); },
+    draw => select.addEventListener('change', draw));
+  add(spread,
+    () => {
+      const shown = [...spread.querySelectorAll('.leaf footer')].map(f => Number(f.textContent.replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))));
+      return Object.entries(meanings).flatMap(([s, list]) => list.filter(v => shown.includes(v.page)).map(v => ({ ...v, s })));
+    },
+    draw => new MutationObserver(draw).observe(spread, { childList: true }));
+})();
+
+// Verse audio with repeat, adhkar, hifz tracker, khatm planner, Hijri calendar
+(() => {
+  const $ = id => document.getElementById(id);
+  const el = (tag, props = {}) => Object.assign(document.createElement(tag), props);
+  const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+  const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+  const surahs = $('readerSurah');
+
+  const bar = el('div', { className: 'panel verse-audio' });
+  bar.innerHTML = '<label>Verse<input type="number" min="1" value="1"></label><label>Repeat<select><option>1</option><option>3</option><option>5</option><option>10</option></select></label><button type="button" class="chapter-btn">▶ Play verse</button><audio controls></audio><small role="status"></small>';
+  $('ayahList').before(bar);
+  const [verse, times] = bar.querySelectorAll('input,select');
+  const audio = bar.querySelector('audio'), note = bar.querySelector('small');
+  let left = 0;
+  bar.querySelector('button').addEventListener('click', () => {
+    const pad = n => String(n).padStart(3, '0');
+    note.textContent = '';
+    left = Number(times.value);
+    audio.src = `https://everyayah.com/data/Alafasy_128kbps/${pad(surahs.selectedIndex + 1)}${pad(verse.value)}.mp3`;
+    audio.play().catch(() => { note.textContent = 'Could not play. Check the verse number and your internet.'; });
+  });
+  audio.addEventListener('ended', () => { if (--left > 0) audio.play(); });
+  surahs.addEventListener('change', () => { audio.pause(); verse.value = 1; });
+  window.addEventListener('hashchange', () => audio.pause());
+
+  const quls = [...document.querySelectorAll('#ruqyah .text-card .ar')].slice(1, 5).map(p => p.textContent);
+  const adhkar = [
+    ...quls.map((t, i) => [t, i ? 3 : 1]),
+    ['اللَّهُمَّ أَنْتَ رَبِّي لَا إِلَٰهَ إِلَّا أَنْتَ، خَلَقْتَنِي وَأَنَا عَبْدُكَ، وَأَنَا عَلَىٰ عَهْدِكَ وَوَعْدِكَ مَا اسْتَطَعْتُ، أَعُوذُ بِكَ مِنْ شَرِّ مَا صَنَعْتُ، أَبُوءُ لَكَ بِنِعْمَتِكَ عَلَيَّ، وَأَبُوءُ بِذَنْبِي، فَاغْفِرْ لِي، فَإِنَّهُ لَا يَغْفِرُ الذُّنُوبَ إِلَّا أَنْتَ', 1],
+    ['بِسْمِ اللَّهِ الَّذِي لَا يَضُرُّ مَعَ اسْمِهِ شَيْءٌ فِي الْأَرْضِ وَلَا فِي السَّمَاءِ وَهُوَ السَّمِيعُ الْعَلِيمُ', 3],
+    ['سُبْحَانَ اللَّهِ وَبِحَمْدِهِ', 100]
+  ];
+  $('adhkarBody').append(el('p', { textContent: 'Morning and evening. Tap the button for each recitation.' }));
+  adhkar.forEach(([text, total]) => {
+    let done = 0;
+    const card = el('article', { className: 'panel text-card' });
+    const button = el('button', { type: 'button', className: 'chapter-btn', textContent: `0 / ${total}` });
+    button.addEventListener('click', () => { done = done >= total ? 0 : done + 1; button.textContent = `${done} / ${total}${done === total ? ' ✓' : ''}`; });
+    card.append(el('p', { className: 'ar', dir: 'rtl', lang: 'ar', textContent: text }), button);
+    $('adhkarBody').append(card);
+  });
+
+  const states = ['Not started', 'Memorising', 'Revising', 'Done ✓'];
+  const hifz = read('mahby-hifz', {});
+  const drawHifz = () => $('hifzBody').replaceChildren(...[...surahs.options].map((o, i) => {
+    const button = el('button', { type: 'button', className: 'chapter-btn hifz-row', textContent: `${o.textContent}: ${states[hifz[i] || 0]}` });
+    button.addEventListener('click', () => {
+      hifz[i] = ((hifz[i] || 0) + 1) % 4;
+      button.textContent = `${o.textContent}: ${states[hifz[i]]}`;
+      write('mahby-hifz', hifz);
+    });
+    return button;
+  }));
+  new MutationObserver(drawHifz).observe(surahs, { childList: true });
+  drawHifz();
+
+  $('plannerBody').innerHTML = '<div class="panel"><label>Days to finish<input type="number" min="1" max="604" value="30"></label><label>Current Mushaf page<input type="number" min="1" max="604" value="1"></label><p></p></div>';
+  const [days, at] = $('plannerBody').querySelectorAll('input');
+  const plan = read('mahby-plan', {});
+  days.value = plan.days || 30;
+  at.value = plan.page || 1;
+  const calculate = () => {
+    const d = Math.max(1, Number(days.value) || 1), p = Math.min(604, Math.max(1, Number(at.value) || 1));
+    $('plannerBody').querySelector('p').textContent = `Read ${Math.ceil((605 - p) / d)} pages a day to finish in ${d} days.`;
+    write('mahby-plan', { days: d, page: p });
+  };
+  days.addEventListener('input', calculate);
+  at.addEventListener('input', calculate);
+  calculate();
+
+  const long = new Intl.DateTimeFormat('en-GB-u-ca-islamic-umalqura', { day: 'numeric', month: 'long', year: 'numeric' });
+  const short = new Intl.DateTimeFormat('en-u-ca-islamic-umalqura', { day: 'numeric', month: 'numeric' });
+  const find = (month, day) => {
+    const date = new Date();
+    date.setHours(12, 0, 0, 0);
+    for (let i = 0; i < 400; i++, date.setDate(date.getDate() + 1)) {
+      const parts = Object.fromEntries(short.formatToParts(date).map(x => [x.type, x.value]));
+      if (Number(parts.month) === month && Number(parts.day) === day) return date.toDateString();
+    }
+    return 'Not found';
+  };
+  $('calendarBody').append(...[`Today: ${long.format(new Date())}`, `Ramadan begins: ${find(9, 1)}`, `Eid al-Fitr: ${find(10, 1)}`, `Eid al-Adha: ${find(12, 10)}`, 'Calculated dates (Umm al-Qura). Follow your local moon-sighting announcement.'].map(t => el('p', { textContent: t })));
 })();
